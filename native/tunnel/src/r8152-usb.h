@@ -14,8 +14,8 @@
 extern "C" {
 #endif
 
-int r8152_usb_init (int usb_fd, int ep_in, int ep_out, uint8_t mac_out[6],
-                    uint8_t *ver_out);
+int r8152_usb_init (int usb_fd, int ep_in, int ep_out, int max_pkt_size,
+                    uint8_t mac_out[6], uint8_t *ver_out);
 void r8152_usb_disable (int usb_fd, uint8_t version);
 
 #ifdef __cplusplus

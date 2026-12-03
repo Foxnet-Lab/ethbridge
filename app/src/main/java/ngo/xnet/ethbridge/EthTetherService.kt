@@ -265,7 +265,12 @@ class EthTetherService : Service() {
         }
 
         val gwMacStr = EthBridgeNative.nativeGetGatewayMac()
-        val devLabel = "${device.manufacturerName ?: ""} ${device.productName ?: device.deviceName}".trim()
+        val busLabel = when {
+            claim.maxPacketSize >= 1024 -> "USB 3.0 5G"
+            claim.maxPacketSize == 512 -> "USB 2.0 480M"
+            else -> "USB 1.1"
+        }
+        val devLabel = "${device.manufacturerName ?: ""} ${device.productName ?: device.deviceName}".trim() + " ($busLabel)"
         _state.value = _state.value.copy(
             running = true,
             upstreamModeCellular = cellularMode,

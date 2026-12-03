@@ -35,9 +35,9 @@
 #include "r8152-usb.h"
 
 #define NUM_RX_URBS 16
-#define NUM_TX_URBS 64
+#define NUM_TX_URBS 32
 #define RX_BUF_SIZE R8152_RX_AGG_BUF_SZ
-#define TX_BUF_SIZE 2048
+#define TX_BUF_SIZE 16384
 #define MAX_ETH_FRAME 1518
 
 #define MAX_LEASES 16
@@ -143,6 +143,7 @@ static _Atomic uint64_t g_rx_pkts = 0;
 static _Atomic uint64_t g_rx_bytes = 0;
 static _Atomic uint64_t g_tx_pkts = 0;
 static _Atomic uint64_t g_tx_bytes = 0;
+static _Atomic int g_max_pkt_size = 512;
 
 static pthread_mutex_t g_info_mutex = PTHREAD_MUTEX_INITIALIZER;
 static char g_client_info[128] = "Waiting for DHCP";
@@ -1536,40 +1537,143 @@ bridge_thread_fn (void *arg)
             break;
 
         if (pfds[1].revents & POLLIN) {
-            while (st->tx_active < NUM_TX_URBS) {
-                uint8_t frame[14 + 1504];
-                ssize_t n = recv (st->bridge_fd, frame + 14, sizeof (frame) - 14,
-                                  MSG_DONTWAIT);
-                if (n <= 0)
-                    break;
-                if (n < 20)
-                    continue;
-                uint8_t ip_ver = frame[14] >> 4;
-                uint8_t dst_mac[6];
-                if (ip_ver == 4) {
-                    static int fwd_out_log = 0;
-                    if (fwd_out_log < 5) {
-                        fwd_out_log++;
-                        BLOGI ("bridge_fd RX <- tun: proto=%u len=%zd",
-                               frame[14 + 9], n);
+            if (st->proto_mode == ETH_MODE_R8152) {
+                int eagain_hit = 0;
+                while (st->tx_active < NUM_TX_URBS && !eagain_hit) {
+                    int slot = -1;
+                    for (i = 0; i < NUM_TX_URBS; i++) {
+                        if (!st->tx_in_flight[i]) {
+                            slot = i;
+                            break;
+                        }
                     }
-                    uint32_t dst_ip_be;
-                    memcpy (&dst_ip_be, frame + 14 + 16, 4);
-                    if (arp_lookup (st, dst_ip_be, dst_mac) < 0)
-                        continue;
-                    frame[12] = 0x08;
-                    frame[13] = 0x00;
-                } else if (ip_ver == 6 && n >= 40) {
-                    if (ndp6_lookup (st, frame + 14 + 24, dst_mac) < 0)
-                        continue;
-                    frame[12] = 0x86;
-                    frame[13] = 0xDD;
-                } else {
-                    continue;
+                    if (slot < 0)
+                        break;
+
+                    uint8_t *buf = st->tx_bufs[slot];
+                    size_t off = 0;
+                    uint64_t agg_pkts = 0;
+                    uint64_t agg_bytes = 0;
+
+                    for (;;) {
+                        size_t aligned = (off + 3u) & ~3u;
+                        if (aligned + R8152_TX_DESC_LEN + 14u + 1504u >
+                            TX_BUF_SIZE)
+                            break;
+
+                        uint8_t *eth_dst = buf + aligned + R8152_TX_DESC_LEN;
+                        ssize_t n = recv (st->bridge_fd, eth_dst + 14u, 1504u,
+                                          MSG_DONTWAIT);
+                        if (n <= 0) {
+                            eagain_hit = 1;
+                            break;
+                        }
+                        if (n < 20)
+                            continue;
+
+                        uint8_t ip_ver = eth_dst[14] >> 4;
+                        uint8_t dst_mac[6];
+                        if (ip_ver == 4) {
+                            static int fwd_out_log = 0;
+                            if (fwd_out_log < 5) {
+                                fwd_out_log++;
+                                BLOGI ("bridge_fd RX <- tun: proto=%u len=%zd",
+                                       eth_dst[14 + 9], n);
+                            }
+                            uint32_t dst_ip_be;
+                            memcpy (&dst_ip_be, eth_dst + 14 + 16, 4);
+                            if (arp_lookup (st, dst_ip_be, dst_mac) < 0)
+                                continue;
+                            eth_dst[12] = 0x08;
+                            eth_dst[13] = 0x00;
+                        } else if (ip_ver == 6 && n >= 40) {
+                            if (ndp6_lookup (st, eth_dst + 14 + 24, dst_mac) < 0)
+                                continue;
+                            eth_dst[12] = 0x86;
+                            eth_dst[13] = 0xDD;
+                        } else {
+                            continue;
+                        }
+
+                        memcpy (eth_dst, dst_mac, 6);
+                        memcpy (eth_dst + 6, st->gw_mac, 6);
+
+                        size_t eth_len = 14u + (size_t)n;
+                        uint32_t opts1 =
+                            (uint32_t)eth_len | (1u << 31) | (1u << 30);
+                        uint32_t opts2 = 0;
+                        memcpy (buf + aligned, &opts1, 4);
+                        memcpy (buf + aligned + 4, &opts2, 4);
+
+                        off = aligned + R8152_TX_DESC_LEN + eth_len;
+                        agg_pkts++;
+                        agg_bytes += eth_len;
+                    }
+
+                    if (agg_pkts > 0) {
+                        memset (&st->tx_urbs[slot], 0,
+                                sizeof (struct usbdevfs_urb));
+                        st->tx_urbs[slot].type = USBDEVFS_URB_TYPE_BULK;
+                        st->tx_urbs[slot].endpoint = (unsigned char)st->ep_out;
+                        st->tx_urbs[slot].buffer = buf;
+                        st->tx_urbs[slot].buffer_length = (int)off;
+                        if (st->max_pkt_size > 0 &&
+                            (off % (size_t)st->max_pkt_size) == 0)
+                            st->tx_urbs[slot].flags = USBDEVFS_URB_ZERO_PACKET;
+                        st->tx_urbs[slot].usercontext =
+                            (void *)(uintptr_t)(0x1000u + (unsigned)slot);
+
+                        if (ioctl (st->usb_fd, USBDEVFS_SUBMITURB,
+                                   &st->tx_urbs[slot]) < 0) {
+                            if (errno != ENODEV && errno != ESHUTDOWN)
+                                BLOGW ("TX agg submit URB failed: errno=%d",
+                                       errno);
+                            break;
+                        }
+                        st->tx_in_flight[slot] = 1;
+                        st->tx_active++;
+                        atomic_fetch_add_explicit (&g_tx_pkts, agg_pkts,
+                                                   memory_order_relaxed);
+                        atomic_fetch_add_explicit (&g_tx_bytes, agg_bytes,
+                                                   memory_order_relaxed);
+                    }
                 }
-                memcpy (frame, dst_mac, 6);
-                memcpy (frame + 6, st->gw_mac, 6);
-                tx_submit (st, frame, 14 + (size_t)n);
+            } else {
+                while (st->tx_active < NUM_TX_URBS) {
+                    uint8_t frame[14 + 1504];
+                    ssize_t n = recv (st->bridge_fd, frame + 14,
+                                      sizeof (frame) - 14, MSG_DONTWAIT);
+                    if (n <= 0)
+                        break;
+                    if (n < 20)
+                        continue;
+                    uint8_t ip_ver = frame[14] >> 4;
+                    uint8_t dst_mac[6];
+                    if (ip_ver == 4) {
+                        static int fwd_out_log = 0;
+                        if (fwd_out_log < 5) {
+                            fwd_out_log++;
+                            BLOGI ("bridge_fd RX <- tun: proto=%u len=%zd",
+                                   frame[14 + 9], n);
+                        }
+                        uint32_t dst_ip_be;
+                        memcpy (&dst_ip_be, frame + 14 + 16, 4);
+                        if (arp_lookup (st, dst_ip_be, dst_mac) < 0)
+                            continue;
+                        frame[12] = 0x08;
+                        frame[13] = 0x00;
+                    } else if (ip_ver == 6 && n >= 40) {
+                        if (ndp6_lookup (st, frame + 14 + 24, dst_mac) < 0)
+                            continue;
+                        frame[12] = 0x86;
+                        frame[13] = 0xDD;
+                    } else {
+                        continue;
+                    }
+                    memcpy (frame, dst_mac, 6);
+                    memcpy (frame + 6, st->gw_mac, 6);
+                    tx_submit (st, frame, 14 + (size_t)n);
+                }
             }
         }
 
@@ -1638,6 +1742,8 @@ eth_bridge_start (int usb_fd, int bridge_fd, int ep_in, int ep_out,
     st->ep_in = ep_in;
     st->ep_out = ep_out;
     st->max_pkt_size = max_pkt_size > 0 ? max_pkt_size : 512;
+    atomic_store_explicit (&g_max_pkt_size, st->max_pkt_size,
+                           memory_order_release);
     st->proto_mode = proto_mode;
     memcpy (st->gw_mac, gw_mac, 6);
     st->gw_ip_be = htonl (GW_IP_HOST);
@@ -1647,8 +1753,8 @@ eth_bridge_start (int usb_fd, int bridge_fd, int ep_in, int ep_out,
     st->icmp6_fd = -1;
 
     if (proto_mode == ETH_MODE_R8152) {
-        if (r8152_usb_init (usb_fd, st->ep_in, st->ep_out, st->gw_mac,
-                            &st->r8152_ver) < 0) {
+        if (r8152_usb_init (usb_fd, st->ep_in, st->ep_out, st->max_pkt_size,
+                            st->gw_mac, &st->r8152_ver) < 0) {
             close (efd);
             free (st);
             return -1;
@@ -1728,6 +1834,12 @@ eth_bridge_get_gw_mac (uint8_t mac_out[6])
     pthread_mutex_lock (&g_info_mutex);
     memcpy (mac_out, g_gw_mac, 6);
     pthread_mutex_unlock (&g_info_mutex);
+}
+
+int
+eth_bridge_get_max_pkt_size (void)
+{
+    return atomic_load_explicit (&g_max_pkt_size, memory_order_acquire);
 }
 
 void

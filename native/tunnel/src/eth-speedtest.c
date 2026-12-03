@@ -500,19 +500,25 @@ serve_http_stats (int fd)
     eth_bridge_get_stats (&urx_p, &urx_b, &utx_p, &utx_b);
     hev_socks5_tunnel_stats (&ttx_p, &ttx_b, &trx_p, &trx_b);
     eth_speedtest_get_last (&dl_mbps, &ul_mbps);
+    int mps = eth_bridge_get_max_pkt_size ();
+    const char *bus = (mps >= 1024) ? "USB 3.0 (5 Gbps)"
+                      : (mps == 512) ? "USB 2.0 (480 Mbps)"
+                                     : "USB 1.1";
 
-    char body[512];
+    char body[640];
     int blen = snprintf (
         body, sizeof (body),
-        "{\"usb_rx_pkts\":%llu,\"usb_rx_bytes\":%llu,"
+        "{\"usb_mps\":%d,\"usb_bus\":\"%s\","
+        "\"usb_rx_pkts\":%llu,\"usb_rx_bytes\":%llu,"
         "\"usb_tx_pkts\":%llu,\"usb_tx_bytes\":%llu,"
         "\"tun_tx_pkts\":%zu,\"tun_tx_bytes\":%zu,"
         "\"tun_rx_pkts\":%zu,\"tun_rx_bytes\":%zu,"
         "\"last_dl_mbps\":%.2f,\"last_ul_mbps\":%.2f}\n",
+        mps, bus,
         (unsigned long long)urx_p, (unsigned long long)urx_b,
         (unsigned long long)utx_p, (unsigned long long)utx_b,
         ttx_p, ttx_b, trx_p, trx_b, dl_mbps, ul_mbps);
-    char resp[768];
+    char resp[896];
     int rlen = snprintf (resp, sizeof (resp),
                          "HTTP/1.1 200 OK\r\n"
                          "Content-Type: application/json\r\n"

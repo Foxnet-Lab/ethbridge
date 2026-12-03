@@ -1358,13 +1358,13 @@ rtl8152_set_autoneg_1000 (R8152Dev *tp)
 }
 
 int
-r8152_usb_init (int usb_fd, int ep_in, int ep_out, uint8_t mac_out[6],
-                uint8_t *ver_out)
+r8152_usb_init (int usb_fd, int ep_in, int ep_out, int max_pkt_size,
+                uint8_t mac_out[6], uint8_t *ver_out)
 {
     R8152Dev tp;
     memset (&tp, 0, sizeof (tp));
     tp.usb_fd = usb_fd;
-    tp.coalesce = 85000U;
+    tp.coalesce = (max_pkt_size >= 1024) ? 15000U : 85000U;
 
     uint16_t tcr_raw = ocp_read_word (&tp, MCU_TYPE_PLA, PLA_TCR1);
     uint16_t tcr = tcr_raw & VERSION_MASK;
