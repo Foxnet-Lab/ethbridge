@@ -6,6 +6,7 @@
     <string name="usb_none">No USB Ethernet adapter detected</string>
     <string name="client_waiting">Waiting for DHCP / SLAAC</string>
     <string name="stats_initial">RX: 0 pkts (0 B)  |  TX: 0 pkts (0 B)</string>
+    <string name="speed_initial">Live: ↓ 0.0 Mbps  ↑ 0.0 Mbps</string>
     <string name="btn_start">Start Bridge</string>
     <string name="btn_stop">Stop Bridge</string>
     <string name="cellular_pin_label">Pin outbound traffic to Cellular (bypass Wi-Fi/DUN)</string>

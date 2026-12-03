@@ -15,6 +15,7 @@ SRCDIR := $(LOCAL_PATH)/src
 
 CUSTOM_SRCS := \
 	src/eth-bridge.c \
+	src/eth-speedtest.c \
 	src/r8152-usb.c \
 	src/hev-jni.c \
 	src/hev-socks5-session.c

@@ -50,9 +50,14 @@ tcp_splice_f (HevSocks5SessionTCP *self)
     int res = 1;
 
     if (self->queue) {
-        for (p = self->queue; p && (iovc < 64); p = p->next, iovc++) {
+        size_t iov_bytes = 0;
+        for (p = self->queue; p && (iovc < 64); p = p->next) {
+            if (iovc > 0 && iov_bytes + p->len > 32768u)
+                break;
             iov[iovc].iov_base = p->payload;
             iov[iovc].iov_len = p->len;
+            iov_bytes += p->len;
+            iovc++;
         }
     } else if (self->pcb_eof) {
         res = -1;
@@ -69,9 +74,9 @@ tcp_splice_f (HevSocks5SessionTCP *self)
                 res = -1;
         } else {
             hev_task_mutex_lock (self->mutex);
-            self->queue = pbuf_free_header (self->queue, s);
+            self->queue = pbuf_free_header (self->queue, (u16_t)s);
             if (self->pcb)
-                tcp_recved (self->pcb, s);
+                tcp_recved (self->pcb, (u16_t)s);
             hev_task_mutex_unlock (self->mutex);
             res = 1;
         }
@@ -108,17 +113,39 @@ tcp_splice_b (HevSocks5SessionTCP *self)
     if (self->pcb) {
         iovc = hev_ring_buffer_reading (self->buffer, iov);
         if (iovc) {
-            ssize_t s = 0;
+            size_t s = 0;
             int i;
             for (i = 0; i < iovc; i++) {
-                void *ptr = iov[i].iov_base;
-                size_t len = iov[i].iov_len;
-                err |= tcp_write (self->pcb, ptr, len, 0);
-                s += len;
+                const uint8_t *ptr = (const uint8_t *)iov[i].iov_base;
+                size_t rem = iov[i].iov_len;
+                while (rem > 0) {
+                    u16_t avail = tcp_sndbuf (self->pcb);
+                    if (avail == 0)
+                        break;
+                    u16_t chunk = (rem > (size_t)avail) ? avail : (u16_t)rem;
+                    if (chunk > 32768u)
+                        chunk = 32768u;
+                    err_t werr = tcp_write (self->pcb, ptr, chunk, 0);
+                    if (werr == ERR_MEM)
+                        break;
+                    if (werr != ERR_OK) {
+                        err |= werr;
+                        break;
+                    }
+                    ptr += chunk;
+                    rem -= chunk;
+                    s += chunk;
+                }
+                if (rem > 0 || err != ERR_OK)
+                    break;
             }
-            hev_ring_buffer_read_finish (self->buffer, s);
-            err |= tcp_output (self->pcb);
-            res = 1;
+            if (s > 0) {
+                hev_ring_buffer_read_finish (self->buffer, s);
+                err |= tcp_output (self->pcb);
+                res = 1;
+            } else if (err == ERR_OK) {
+                res = 0;
+            }
         } else if (res < 0) {
             tcp_shutdown (self->pcb, 0, 1);
         }

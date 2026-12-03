@@ -36,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var usbView: TextView
     private lateinit var clientView: TextView
     private lateinit var statsView: TextView
+    private lateinit var speedView: TextView
     private lateinit var logView: TextView
     private lateinit var toggleBtn: Button
     private lateinit var cellSwitch: Switch
@@ -88,6 +89,7 @@ class MainActivity : AppCompatActivity() {
         usbView = findViewById(R.id.tvUsb)
         clientView = findViewById(R.id.tvClient)
         statsView = findViewById(R.id.tvStats)
+        speedView = findViewById(R.id.tvSpeed)
         logView = findViewById(R.id.tvLog)
         toggleBtn = findViewById(R.id.btnToggle)
         cellSwitch = findViewById(R.id.switchCellular)
@@ -144,6 +146,15 @@ class MainActivity : AppCompatActivity() {
                 statsView.text =
                     "USB RX: ${st.usbRxPkts} pkts (${st.usbRxBytes} B)  |  TX: ${st.usbTxPkts} pkts (${st.usbTxBytes} B)\n" +
                     "TUN TX: ${st.tunTxPkts} pkts (${st.tunTxBytes} B)  |  RX: ${st.tunRxPkts} pkts (${st.tunRxBytes} B)"
+                speedView.text = buildString {
+                    append(String.format("Live: ↓ %.1f Mbps  ↑ %.1f Mbps", st.txMbps, st.rxMbps))
+                    if (st.lastDlMbps > 0.0 || st.lastUlMbps > 0.0) {
+                        append(String.format("  |  Bench: ↓ %.1f  ↑ %.1f Mbps", st.lastDlMbps, st.lastUlMbps))
+                    }
+                    if (st.running) {
+                        append("\nSpeedtest: http://10.200.0.1:5201  |  raw :5202 / :5203")
+                    }
+                }
                 logView.text = st.logs.joinToString("\n")
             }
         }

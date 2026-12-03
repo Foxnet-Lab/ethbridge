@@ -35,6 +35,7 @@
 #include "hev-socks5-client.h"
 #include "hev-socks5-session-udp.h"
 #include "hev-socks5-tunnel.h"
+#include "eth-speedtest.h"
 
 #include "hev-socks5-session.h"
 
@@ -153,6 +154,27 @@ session_run_tcp (HevSocks5Session *self)
     hev_free (addr);
     if (af < 0)
         return;
+
+    uint16_t dport = (af == AF_INET) ? ntohs (sa4.sin_port)
+                                     : ntohs (sa6.sin6_port);
+    int is_speedtest =
+        (af == AF_INET &&
+         eth_speedtest_is_target_v4 (sa4.sin_addr.s_addr, dport)) ||
+        (af == AF_INET6 &&
+         eth_speedtest_is_target_v6 ((const uint8_t *)&sa6.sin6_addr, dport));
+    if (is_speedtest) {
+        fd = eth_speedtest_open_session (dport);
+        if (fd < 0)
+            return;
+        hev_task_add_fd (hev_task_self (), fd, POLLIN | POLLOUT);
+        timeout = hev_config_get_misc_tcp_read_write_timeout ();
+        if (timeout > 0)
+            hev_socks5_set_timeout (HEV_SOCKS5 (self), timeout);
+        HEV_SOCKS5 (self)->fd = fd;
+        iface = HEV_OBJECT_GET_IFACE (self, HEV_SOCKS5_SESSION_TYPE);
+        iface->splicer (self);
+        return;
+    }
 
     fd = hev_task_io_socket_socket (af, SOCK_STREAM, 0);
     if (fd < 0)

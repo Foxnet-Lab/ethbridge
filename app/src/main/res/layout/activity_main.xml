@@ -68,6 +68,16 @@
             android:text="@string/stats_initial"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvSpeed"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:paddingTop="4dp"
+            android:text="@string/speed_initial"
+            android:textColor="@color/accent_blue"
+            android:textSize="12sp" />
     </LinearLayout>
 
     <Switch

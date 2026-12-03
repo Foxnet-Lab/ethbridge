@@ -12,6 +12,29 @@ EthBridge claims a USB Ethernet adapter in Android USB Host Mode—driving Realt
   - IPv4: `10.200.0.1/24` gateway, built-in ARP + DHCPv4 server (`10.200.0.2`–`10.200.0.250`, Option 6 populated from active upstream `LinkProperties` DNS with `1.1.1.1`/`8.8.8.8` fallback), unprivileged `IPPROTO_ICMP` echo relay, and TCP/UDP forwarding.
   - IPv6: EUI-64 link-local gateway + `fd00:c800::1/64` ULA, SLAAC Router Advertisements (prefix `fd00:c800::/64`, MTU `1428`, RDNSS populated from active upstream DNS with `2606:4700:4700::1111`/`2001:4860:4860::8888` fallback), NDP NS/NA, unprivileged `IPPROTO_ICMPV6` echo relay, and IPv6 TCP/UDP forwarding.
 - **Edge-to-edge Android 15+ UI & strict native build**: `enableEdgeToEdge()` + `WindowInsetsCompat` padding, `-Wall -Wextra -Werror` enforced on custom C sources (`ethbridge_custom`), and 16 KB (`0x4000`) ELF alignment verification in `scripts/build-native.sh`.
+- **Integrated line-speed test server (`eth-speedtest.c`)**: Built-in HTTP/1.1 (`:5201`) and raw TCP (`:5202` DL / `:5203` UL) benchmark endpoints on `10.200.0.1` and `[fd00:c800::1]` (zero cellular traffic) plus live Mbps & benchmark readouts in the app UI.
+
+## Integrated Line Speedtest
+
+With the bridge active, run from the tethered host (zero cellular data used):
+
+```bash
+# Web UI (browser)
+http://10.200.0.1:5201/
+
+# HTTP Download / Upload (IPv4)
+curl -o /dev/null -w '%{speed_download} B/s\n' 'http://10.200.0.1:5201/down?bytes=50000000'
+dd if=/dev/zero bs=1M count=50 status=none | curl -T - http://10.200.0.1:5201/up
+
+# HTTP Download / Upload (IPv6)
+curl -6 -o /dev/null -w '%{speed_download} B/s\n' 'http://[fd00:c800::1]:5201/down?bytes=50000000'
+dd if=/dev/zero bs=1M count=50 status=none | curl -6 -T - 'http://[fd00:c800::1]:5201/up'
+
+# Raw TCP streams & JSON stats
+nc 10.200.0.1 5202 >/dev/null
+dd if=/dev/zero bs=1M count=50 status=none | nc -N 10.200.0.1 5203
+curl -s http://10.200.0.1:5201/stats
+```
 
 ## Repository Layout
 

@@ -30,4 +30,6 @@ object EthBridgeNative {
     external fun nativeGetGatewayMac(): String
 
     external fun nativeSetDnsServers(dns4Bytes: ByteArray, dns6Bytes: ByteArray)
+
+    external fun nativeGetSpeedtestStats(): DoubleArray
 }

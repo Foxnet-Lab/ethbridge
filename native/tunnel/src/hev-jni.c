@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "eth-bridge.h"
+#include "eth-speedtest.h"
 #include "hev-jni.h"
 #include "hev-main.h"
 #include "hev-socks5-session.h"
@@ -53,6 +54,7 @@ static jstring native_get_gateway_mac (JNIEnv *env, jobject thiz);
 static void native_set_dns_servers (JNIEnv *env, jobject thiz,
                                     jbyteArray dns4_bytes,
                                     jbyteArray dns6_bytes);
+static jdoubleArray native_get_speedtest_stats (JNIEnv *env, jobject thiz);
 
 static JNINativeMethod native_methods[] = {
     { "nativeStart", "(Ljava/lang/String;IIIII[BJ)I", (void *)native_start },
@@ -65,6 +67,8 @@ static JNINativeMethod native_methods[] = {
     { "nativeGetGatewayMac", "()Ljava/lang/String;",
       (void *)native_get_gateway_mac },
     { "nativeSetDnsServers", "([B[B)V", (void *)native_set_dns_servers },
+    { "nativeGetSpeedtestStats", "()[D",
+      (void *)native_get_speedtest_stats },
 };
 
 jint
@@ -300,6 +304,19 @@ native_set_dns_servers (JNIEnv *env, jobject thiz, jbyteArray dns4_bytes,
     }
 
     eth_bridge_set_dns (dns4, cnt4, dns6, cnt6);
+}
+
+static jdoubleArray
+native_get_speedtest_stats (JNIEnv *env, jobject thiz)
+{
+    (void)thiz;
+    double dl = 0.0, ul = 0.0;
+    eth_speedtest_get_last (&dl, &ul);
+    jdouble arr[2] = { dl, ul };
+    jdoubleArray res = (*env)->NewDoubleArray (env, 2);
+    if (res)
+        (*env)->SetDoubleArrayRegion (env, res, 0, 2, arr);
+    return res;
 }
 
 #endif /* ANDROID */

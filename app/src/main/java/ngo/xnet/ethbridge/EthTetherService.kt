@@ -20,6 +20,7 @@ import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,10 @@ data class BridgeUiState(
     val tunTxBytes: Long = 0,
     val tunRxPkts: Long = 0,
     val tunRxBytes: Long = 0,
+    val rxMbps: Double = 0.0,
+    val txMbps: Double = 0.0,
+    val lastDlMbps: Double = 0.0,
+    val lastUlMbps: Double = 0.0,
     val logs: List<String> = emptyList()
 )
 
@@ -273,20 +278,37 @@ class EthTetherService : Service() {
         updateNotification("EthBridge active • 10.200.0.1/24 • fd00:c800::1/64")
 
         statsJob = scope.launch {
+            var prevRxBytes = 0L
+            var prevTxBytes = 0L
+            var prevTimeMs = SystemClock.elapsedRealtime()
             while (isActive && _state.value.running) {
                 val stats = EthBridgeNative.nativeGetStats()
                 val client = EthBridgeNative.nativeGetClientInfo()
+                val speed = EthBridgeNative.nativeGetSpeedtestStats()
+                val nowMs = SystemClock.elapsedRealtime()
+                val dtMs = (nowMs - prevTimeMs).coerceAtLeast(1L)
                 if (stats.size >= 8) {
+                    val rxBytes = stats[1]
+                    val txBytes = stats[3]
+                    val rxMbps = ((rxBytes - prevRxBytes).coerceAtLeast(0L) * 8.0) / (dtMs * 1000.0)
+                    val txMbps = ((txBytes - prevTxBytes).coerceAtLeast(0L) * 8.0) / (dtMs * 1000.0)
+                    prevRxBytes = rxBytes
+                    prevTxBytes = txBytes
+                    prevTimeMs = nowMs
                     _state.value = _state.value.copy(
                         clientInfo = client,
                         usbRxPkts = stats[0],
-                        usbRxBytes = stats[1],
+                        usbRxBytes = rxBytes,
                         usbTxPkts = stats[2],
-                        usbTxBytes = stats[3],
+                        usbTxBytes = txBytes,
                         tunTxPkts = stats[4],
                         tunTxBytes = stats[5],
                         tunRxPkts = stats[6],
-                        tunRxBytes = stats[7]
+                        tunRxBytes = stats[7],
+                        rxMbps = rxMbps,
+                        txMbps = txMbps,
+                        lastDlMbps = speed.getOrElse(0) { 0.0 },
+                        lastUlMbps = speed.getOrElse(1) { 0.0 }
                     )
                 }
                 delay(1000)
@@ -304,7 +326,9 @@ class EthTetherService : Service() {
         _state.value = _state.value.copy(
             running = false,
             clientInfo = "Stopped",
-            upstreamStatus = "Idle"
+            upstreamStatus = "Idle",
+            rxMbps = 0.0,
+            txMbps = 0.0
         )
         appendLog("EthBridge stopped")
     }

@@ -30,6 +30,7 @@
 #endif
 
 #include "eth-bridge.h"
+#include "eth-speedtest.h"
 #include "hev-socks5-session.h"
 #include "r8152-usb.h"
 
@@ -1267,10 +1268,15 @@ handle_rx_frame (BridgeState *st, const uint8_t *frame, size_t len)
         }
 
         const uint8_t *dst6 = ip6 + 24;
+        int is_speedtest6 = 0;
+        if (next_hdr == 6 && plen >= 20) {
+            uint16_t dport = (uint16_t)((ip6[42] << 8) | ip6[43]);
+            is_speedtest6 = eth_speedtest_is_target_v6 (dst6, dport);
+        }
         if (dst6[0] == 0xFF ||
             (dst6[0] == 0xFE && (dst6[1] & 0xC0) == 0x80) ||
             memcmp (dst6, st->gw_ll, 16) == 0 ||
-            memcmp (dst6, st->gw_ula, 16) == 0)
+            (!is_speedtest6 && memcmp (dst6, st->gw_ula, 16) == 0))
             return;
 
         send (st->bridge_fd, ip6, 40u + plen, MSG_DONTWAIT);
@@ -1312,8 +1318,13 @@ handle_rx_frame (BridgeState *st, const uint8_t *frame, size_t len)
     }
 
     uint32_t dst_h = ntohl (dst_ip_be);
+    int is_speedtest4 = 0;
+    if (proto == 6 && tot_len >= ihl + 20) {
+        uint16_t dport = (uint16_t)((ip[ihl + 2] << 8) | ip[ihl + 3]);
+        is_speedtest4 = eth_speedtest_is_target_v4 (dst_ip_be, dport);
+    }
     if ((dst_h & 0xF0000000u) == 0xE0000000u || dst_ip_be == 0xFFFFFFFFu ||
-        dst_ip_be == st->gw_ip_be ||
+        (!is_speedtest4 && dst_ip_be == st->gw_ip_be) ||
         ((dst_h & NET_MASK_HOST) == (GW_IP_HOST & NET_MASK_HOST) &&
          (dst_h & 0xFFu) == 0xFFu)) {
         return;
