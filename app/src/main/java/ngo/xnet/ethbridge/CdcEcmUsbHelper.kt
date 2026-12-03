@@ -51,7 +51,7 @@ object CdcEcmUsbHelper {
     private val FALLBACK_MAC = byteArrayOf(0x02, 0x58, 0x4e, 0x45, 0x54, 0x01)
 
     private fun isRealtekVendorAdapter(device: UsbDevice): Boolean {
-        return (device.vendorId == 0x0bda && device.productId in setOf(0x8152, 0x8153, 0x8050)) ||
+        return (device.vendorId == 0x0bda && device.productId in setOf(0x8152, 0x8153, 0x8156, 0x8050)) ||
             (device.vendorId == 0x045e && device.productId == 0x07c6)
     }
 
@@ -135,9 +135,10 @@ object CdcEcmUsbHelper {
     suspend fun openAndClaim(
         usbManager: UsbManager,
         device: UsbDevice,
+        preferR8152: Boolean = true,
         onLog: (String) -> Unit
     ): CdcEcmClaimResult {
-        val r8152 = findR8152Config(device)
+        val r8152 = if (preferR8152) findR8152Config(device) else null
         if (r8152 != null) {
             val conn = usbManager.openDevice(device)
                 ?: throw IllegalStateException("openDevice() returned null for ${device.deviceName}")

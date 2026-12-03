@@ -7,10 +7,11 @@ EthBridge claims a USB Ethernet adapter in Android USB Host Mode—driving Realt
 ## Features
 
 - **No root, no `VpnService`, no `TetheringManager`/DUN** — operates purely in app userspace over `UsbDeviceConnection` file descriptors.
-- **Native RTL8152/8153 Config 1 driver (`r8152-usb.c`)** — avoids Config 2 USB resets and `r8152-cfgselector` snap-back on Pixel devices.
-- **Dual-stack IPv4 + IPv6**:
-  - IPv4: `10.200.0.1/24` gateway, built-in ARP + DHCPv4 server (`10.200.0.2`–`10.200.0.250`), unprivileged `IPPROTO_ICMP` echo relay, and TCP/UDP forwarding.
-  - IPv6: EUI-64 link-local gateway + `fd00:c800::1/64` ULA, SLAAC Router Advertisements (prefix `fd00:c800::/64`, MTU `1428`, RDNSS `2606:4700:4700::1111` & `2001:4860:4860::8888`), NDP NS/NA, unprivileged `IPPROTO_ICMPV6` echo relay, and IPv6 TCP/UDP forwarding.
+- **Native RTL8152/8153/8156 Config 1 driver (`r8152-usb.c`)** — avoids Config 2 USB resets and `r8152-cfgselector` snap-back on Pixel devices, with automatic CDC-ECM fallback.
+- **Dual-stack IPv4 + IPv6 with dynamic upstream DNS**:
+  - IPv4: `10.200.0.1/24` gateway, built-in ARP + DHCPv4 server (`10.200.0.2`–`10.200.0.250`, Option 6 populated from active upstream `LinkProperties` DNS with `1.1.1.1`/`8.8.8.8` fallback), unprivileged `IPPROTO_ICMP` echo relay, and TCP/UDP forwarding.
+  - IPv6: EUI-64 link-local gateway + `fd00:c800::1/64` ULA, SLAAC Router Advertisements (prefix `fd00:c800::/64`, MTU `1428`, RDNSS populated from active upstream DNS with `2606:4700:4700::1111`/`2001:4860:4860::8888` fallback), NDP NS/NA, unprivileged `IPPROTO_ICMPV6` echo relay, and IPv6 TCP/UDP forwarding.
+- **Edge-to-edge Android 15+ UI & strict native build**: `enableEdgeToEdge()` + `WindowInsetsCompat` padding, `-Wall -Wextra -Werror` enforced on custom C sources (`ethbridge_custom`), and 16 KB (`0x4000`) ELF alignment verification in `scripts/build-native.sh`.
 
 ## Repository Layout
 

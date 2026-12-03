@@ -50,6 +50,9 @@ static void native_set_upstream_network (JNIEnv *env, jobject thiz,
 static jlongArray native_get_stats (JNIEnv *env, jobject thiz);
 static jstring native_get_client_info (JNIEnv *env, jobject thiz);
 static jstring native_get_gateway_mac (JNIEnv *env, jobject thiz);
+static void native_set_dns_servers (JNIEnv *env, jobject thiz,
+                                    jbyteArray dns4_bytes,
+                                    jbyteArray dns6_bytes);
 
 static JNINativeMethod native_methods[] = {
     { "nativeStart", "(Ljava/lang/String;IIIII[BJ)I", (void *)native_start },
@@ -61,11 +64,13 @@ static JNINativeMethod native_methods[] = {
       (void *)native_get_client_info },
     { "nativeGetGatewayMac", "()Ljava/lang/String;",
       (void *)native_get_gateway_mac },
+    { "nativeSetDnsServers", "([B[B)V", (void *)native_set_dns_servers },
 };
 
 jint
 JNI_OnLoad (JavaVM *vm, void *reserved)
 {
+    (void)reserved;
     JNIEnv *env = NULL;
     jclass klass;
 
@@ -106,6 +111,7 @@ native_start (JNIEnv *env, jobject thiz, jstring config_path, jint usb_fd,
               jint ep_in, jint ep_out, jint max_pkt_size, jint proto_mode,
               jbyteArray gw_mac, jlong net_handle)
 {
+    (void)thiz;
     const char *path_str;
     TunnelThreadData *tdata;
     uint8_t mac[6] = { 0x02, 0x58, 0x4e, 0x45, 0x54, 0x01 };
@@ -181,6 +187,8 @@ native_start (JNIEnv *env, jobject thiz, jstring config_path, jint usb_fd,
 static void
 native_stop (JNIEnv *env, jobject thiz)
 {
+    (void)env;
+    (void)thiz;
     pthread_mutex_lock (&mutex);
     if (!is_working) {
         pthread_mutex_unlock (&mutex);
@@ -207,12 +215,15 @@ native_stop (JNIEnv *env, jobject thiz)
 static void
 native_set_upstream_network (JNIEnv *env, jobject thiz, jlong net_handle)
 {
+    (void)env;
+    (void)thiz;
     hev_direct_set_upstream_net ((uint64_t)net_handle);
 }
 
 static jlongArray
 native_get_stats (JNIEnv *env, jobject thiz)
 {
+    (void)thiz;
     uint64_t urx_p = 0, urx_b = 0, utx_p = 0, utx_b = 0;
     size_t ttx_p = 0, ttx_b = 0, trx_p = 0, trx_b = 0;
     jlong arr[8];
@@ -238,6 +249,7 @@ native_get_stats (JNIEnv *env, jobject thiz)
 static jstring
 native_get_client_info (JNIEnv *env, jobject thiz)
 {
+    (void)thiz;
     char buf[128];
     eth_bridge_get_client_info (buf, sizeof (buf));
     return (*env)->NewStringUTF (env, buf);
@@ -246,12 +258,48 @@ native_get_client_info (JNIEnv *env, jobject thiz)
 static jstring
 native_get_gateway_mac (JNIEnv *env, jobject thiz)
 {
+    (void)thiz;
     uint8_t m[6];
     char buf[32];
     eth_bridge_get_gw_mac (m);
     snprintf (buf, sizeof (buf), "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1],
               m[2], m[3], m[4], m[5]);
     return (*env)->NewStringUTF (env, buf);
+}
+
+static void
+native_set_dns_servers (JNIEnv *env, jobject thiz, jbyteArray dns4_bytes,
+                        jbyteArray dns6_bytes)
+{
+    (void)thiz;
+    uint32_t dns4[2];
+    size_t cnt4 = 0;
+    uint8_t dns6[2][16];
+    size_t cnt6 = 0;
+
+    if (dns4_bytes) {
+        jsize len4 = (*env)->GetArrayLength (env, dns4_bytes);
+        cnt4 = (size_t)(len4 / 4);
+        if (cnt4 > 2)
+            cnt4 = 2;
+        if (cnt4 > 0) {
+            (*env)->GetByteArrayRegion (env, dns4_bytes, 0, (jsize)(cnt4 * 4),
+                                        (jbyte *)dns4);
+        }
+    }
+
+    if (dns6_bytes) {
+        jsize len6 = (*env)->GetArrayLength (env, dns6_bytes);
+        cnt6 = (size_t)(len6 / 16);
+        if (cnt6 > 2)
+            cnt6 = 2;
+        if (cnt6 > 0) {
+            (*env)->GetByteArrayRegion (env, dns6_bytes, 0, (jsize)(cnt6 * 16),
+                                        (jbyte *)dns6);
+        }
+    }
+
+    eth_bridge_set_dns (dns4, cnt4, dns6, cnt6);
 }
 
 #endif /* ANDROID */

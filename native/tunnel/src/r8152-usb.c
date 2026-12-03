@@ -44,26 +44,33 @@
 #define PLA_RCR           0xC010
 #define PLA_RMS           0xC016
 #define PLA_RXFIFO_CTRL0  0xC0A0
+#define PLA_RXFIFO_FULL   0xC0A2
 #define PLA_RXFIFO_CTRL1  0xC0A4
+#define PLA_RX_FIFO_FULL  0xC0A6
 #define PLA_RXFIFO_CTRL2  0xC0A8
+#define PLA_RX_FIFO_EMPTY 0xC0AA
 #define PLA_DMY_REG0      0xC0B0
 #define PLA_FMC           0xC0B4
 #define PLA_TEREDO_CFG    0xC0BC
 #define PLA_MAR           0xCD00
 #define PLA_BDC_CR        0xD1A0
+#define PLA_EXTRA_STATUS  0xD398
 #define PLA_EFUSE_DATA    0xDD00
 #define PLA_EFUSE_CMD     0xDD02
 #define PLA_LED_FEATURE   0xDD92
+#define PLA_POL_GPIO_CTRL 0xDC6A
 #define PLA_BOOT_CTRL     0xE004
 #define PLA_GPHY_INTR_IMR 0xE022
 #define PLA_EEEP_CR       0xE080
 #define PLA_MAC_PWR_CTRL  0xE0C0
 #define PLA_MAC_PWR_CTRL2 0xE0CA
 #define PLA_MAC_PWR_CTRL3 0xE0CC
+#define PLA_MAC_PWR_CTRL4 0xE0CE
 #define PLA_TCR0          0xE610
 #define PLA_TCR1          0xE612
 #define PLA_MTPS          0xE615
 #define PLA_TXFIFO_CTRL   0xE618
+#define PLA_TXFIFO_FULL   0xE61A
 #define PLA_RSTTALLY      0xE800
 #define BIST_CTRL         0xE810
 #define PLA_CR            0xE813
@@ -86,6 +93,11 @@
 #define USB_MSC_TIMER       0xCBFC
 #define USB_BURST_SIZE      0xCFC0
 #define USB_LPM_CONFIG      0xCFD8
+#define USB_ECM_OPTION      0xCFEE
+#define USB_ECM_OP          0xD26B
+#define USB_SPEED_OPTION    0xD32A
+#define USB_FW_CTRL         0xD334
+#define USB_FC_TIMER        0xD340
 #define USB_USB_CTRL        0xD406
 #define USB_TX_AGG          0xD40A
 #define USB_RX_BUF_TH       0xD40C
@@ -99,7 +111,10 @@
 #define USB_UPT_RXDMA_OWN   0xD437
 #define USB_TOLERANCE       0xD490
 #define USB_BMU_RESET       0xD4B0
+#define USB_BMU_CONFIG      0xD4B4
 #define USB_U1U2_TIMER      0xD4DA
+#define USB_FW_TASK         0xD4E8
+#define USB_RX_AGGR_NUM     0xD4EE
 #define USB_UPS_CTRL        0xD800
 #define USB_POWER_CUT       0xD80A
 #define USB_MISC_0          0xD81A
@@ -221,9 +236,28 @@
 #define ENPDNPS     0x0200
 #define LINKENA     0x0100
 #define DIS_SDSAVE  0x0010
-#define PHY_STAT_MASK   0x0007
-#define PHY_STAT_LAN_ON 3
-#define PHY_STAT_PWRDN  5
+#define PHY_STAT_MASK      0x0007
+#define PHY_STAT_EXT_INIT  2
+#define PHY_STAT_LAN_ON    3
+#define PHY_STAT_PWRDN     5
+#define RXFIFO_FULL_MASK   0x0FFFU
+#define EN_ALL_SPEED       BIT(0)
+#define BYPASS_MAC_RESET   BIT(5)
+#define RX_DETECT8         BIT(3)
+#define ACT_ODMA           BIT(1)
+#define SLOT_EN            BIT(11)
+#define FLOW_CTRL_EN       BIT(0)
+#define CTRL_TIMER_EN      BIT(15)
+#define DACK_DET_EN        BIT(15)
+#define FLOW_CTRL_PATCH_2  BIT(8)
+#define AUTO_SPEEDUP       BIT(3)
+#define FC_PATCH_TASK      BIT(1)
+#define CUR_LINK_OK        BIT(15)
+#define POLL_LINK_CHG      BIT(0)
+#define IDLE_SPDWN_EN      BIT(6)
+#define RX_AGGR_NUM_MASK   0x01FFU
+#define RG_PWRDN_EN        BIT(8)
+#define ALL_SPEED_OFF      BIT(9)
 #define PGA_RETURN_EN   BIT(1)
 #define EEE_CLKDIV_EN   0x8000
 #define EN_ALDPS        0x0004
@@ -270,6 +304,12 @@ enum {
     RTL_VER_07,
     RTL_VER_08,
     RTL_VER_09,
+    RTL_VER_10,
+    RTL_VER_11,
+    RTL_VER_12,
+    RTL_VER_13,
+    RTL_VER_14,
+    RTL_VER_15,
 };
 
 typedef struct
@@ -295,6 +335,12 @@ static const struct {
     { 0x4800, RTL_VER_07, false },
     { 0x6000, RTL_VER_08, true },
     { 0x6010, RTL_VER_09, true },
+    { 0x7020, RTL_VER_10, true },
+    { 0x7030, RTL_VER_11, true },
+    { 0x7400, RTL_VER_12, true },
+    { 0x7410, RTL_VER_13, true },
+    { 0x6400, RTL_VER_14, true },
+    { 0x7420, RTL_VER_15, true },
 };
 
 static int
@@ -978,6 +1024,173 @@ r8153b_init (R8152Dev *tp)
 }
 
 static void
+r8156_init (R8152Dev *tp)
+{
+    uint32_t d;
+    uint16_t data;
+
+    d = ocp_read_byte (tp, MCU_TYPE_USB, USB_ECM_OP);
+    d &= ~EN_ALL_SPEED;
+    ocp_write_byte (tp, MCU_TYPE_USB, USB_ECM_OP, d);
+
+    ocp_write_word (tp, MCU_TYPE_USB, USB_SPEED_OPTION, 0);
+
+    d = ocp_read_word (tp, MCU_TYPE_USB, USB_ECM_OPTION);
+    d |= BYPASS_MAC_RESET;
+    ocp_write_word (tp, MCU_TYPE_USB, USB_ECM_OPTION, d);
+
+    if (tp->version >= RTL_VER_12 && tp->version <= RTL_VER_15) {
+        d = ocp_read_word (tp, MCU_TYPE_USB, USB_U2P3_CTRL);
+        d |= RX_DETECT8;
+        ocp_write_word (tp, MCU_TYPE_USB, USB_U2P3_CTRL, d);
+    }
+
+    r8153b_u1u2en (tp, false);
+
+    r8152_wait_for_bit (tp, false, MCU_TYPE_PLA, PLA_BOOT_CTRL,
+                        AUTOLOAD_DONE, true, R8152_WAIT_TIMEOUT);
+
+    for (int i = 0; i < R8152_WAIT_TIMEOUT; i++) {
+        d = ocp_reg_read (tp, OCP_PHY_STATUS) & PHY_STAT_MASK;
+        if (d == PHY_STAT_EXT_INIT) {
+            data = ocp_reg_read (tp, 0xA468);
+            data &= ~(BIT (3) | BIT (1));
+            ocp_reg_write (tp, 0xA468, data);
+            if (tp->version >= RTL_VER_12) {
+                data = ocp_reg_read (tp, 0xA466);
+                data &= ~BIT (0);
+                ocp_reg_write (tp, 0xA466, data);
+            }
+        }
+        if (d == PHY_STAT_LAN_ON || d == PHY_STAT_PWRDN)
+            break;
+        usleep (1000);
+    }
+
+    data = r8152_mdio_read (tp, MII_BMCR);
+    if (data & BMCR_PDOWN) {
+        data &= ~BMCR_PDOWN;
+        r8152_mdio_write (tp, MII_BMCR, data);
+    }
+
+    r8153_u2p3en (tp, false);
+    ocp_write_word (tp, MCU_TYPE_USB, USB_MSC_TIMER, 0x0FFF);
+    ocp_write_word (tp, MCU_TYPE_USB, USB_U1U2_TIMER, 500);
+    r8153_power_cut_en (tp, false);
+
+    if (tp->version >= RTL_VER_12 && tp->version <= RTL_VER_15) {
+        d = ocp_read_word (tp, MCU_TYPE_PLA, PLA_RCR);
+        d &= ~SLOT_EN;
+        ocp_write_word (tp, MCU_TYPE_PLA, PLA_RCR, d);
+
+        d = ocp_read_word (tp, MCU_TYPE_PLA, PLA_CPCR);
+        d |= FLOW_CTRL_EN;
+        ocp_write_word (tp, MCU_TYPE_PLA, PLA_CPCR, d);
+
+        ocp_write_word (tp, MCU_TYPE_USB, USB_FC_TIMER,
+                        CTRL_TIMER_EN | (600 / 8));
+
+        d = ocp_read_word (tp, MCU_TYPE_USB, USB_FW_CTRL);
+        if (!(ocp_read_word (tp, MCU_TYPE_PLA, PLA_POL_GPIO_CTRL) &
+              DACK_DET_EN))
+            d |= FLOW_CTRL_PATCH_2;
+        d &= ~AUTO_SPEEDUP;
+        ocp_write_word (tp, MCU_TYPE_USB, USB_FW_CTRL, d);
+
+        d = ocp_read_word (tp, MCU_TYPE_USB, USB_FW_TASK);
+        d |= FC_PATCH_TASK;
+        ocp_write_word (tp, MCU_TYPE_USB, USB_FW_TASK, d);
+    }
+
+    d = ocp_read_word (tp, MCU_TYPE_PLA, PLA_MAC_PWR_CTRL3);
+    d &= ~PLA_MCU_SPDWN_EN;
+    ocp_write_word (tp, MCU_TYPE_PLA, PLA_MAC_PWR_CTRL3, d);
+
+    d = ocp_read_word (tp, MCU_TYPE_PLA, PLA_EXTRA_STATUS);
+    if (ocp_read_byte (tp, MCU_TYPE_PLA, PLA_PHYSTATUS) & LINK_STATUS)
+        d |= CUR_LINK_OK;
+    else
+        d &= ~CUR_LINK_OK;
+    d |= POLL_LINK_CHG;
+    ocp_write_word (tp, MCU_TYPE_PLA, PLA_EXTRA_STATUS, d);
+
+    d = ocp_read_word (tp, MCU_TYPE_USB, USB_USB_CTRL);
+    d &= ~(RX_AGG_DISABLE | RX_ZERO_EN);
+    ocp_write_word (tp, MCU_TYPE_USB, USB_USB_CTRL, d);
+
+    if (tp->version < RTL_VER_12) {
+        d = ocp_read_byte (tp, MCU_TYPE_USB, USB_BMU_CONFIG);
+        d |= ACT_ODMA;
+        ocp_write_byte (tp, MCU_TYPE_USB, USB_BMU_CONFIG, d);
+    }
+
+    rtl_tally_reset (tp);
+    tp->coalesce = 15000U;
+}
+
+static void
+rtl8156_up (R8152Dev *tp)
+{
+    uint32_t d;
+
+    r8153b_u1u2en (tp, false);
+    r8153_u2p3en (tp, false);
+    r8153_disable_aldps (tp);
+
+    rxdy_gated_en (tp, true);
+
+    d = ocp_read_dword (tp, MCU_TYPE_PLA, PLA_RCR);
+    d &= ~RCR_ACPT_ALL;
+    ocp_write_dword (tp, MCU_TYPE_PLA, PLA_RCR, d);
+
+    ocp_write_byte (tp, MCU_TYPE_PLA, PLA_CR, 0x00);
+    r8152_wait_for_bit (tp, false, MCU_TYPE_PLA, PLA_PHY_PWR,
+                        PLA_PHY_PWR_TXEMP, true, 50);
+    r8152_wait_for_bit (tp, false, MCU_TYPE_PLA, PLA_TCR0, TCR0_TX_EMPTY,
+                        true, 50);
+
+    rtl8152_nic_reset (tp);
+    rtl_reset_bmu (tp);
+
+    d = ocp_read_byte (tp, MCU_TYPE_PLA, PLA_OOB_CTRL);
+    d &= ~NOW_IS_OOB;
+    ocp_write_byte (tp, MCU_TYPE_PLA, PLA_OOB_CTRL, d);
+
+    d = ocp_read_word (tp, MCU_TYPE_PLA, PLA_SFF_STS_7);
+    d &= ~MCU_BORW_EN;
+    ocp_write_word (tp, MCU_TYPE_PLA, PLA_SFF_STS_7, d);
+
+    rtl_rx_vlan_en (tp, false);
+
+    ocp_write_word (tp, MCU_TYPE_PLA, PLA_RMS, RTL8153_RMS);
+    ocp_write_byte (tp, MCU_TYPE_PLA, PLA_MTPS, MTPS_JUMBO);
+    ocp_write_word (tp, MCU_TYPE_PLA, PLA_RX_FIFO_FULL, 6144 / 16);
+    ocp_write_word (tp, MCU_TYPE_PLA, PLA_RX_FIFO_EMPTY, 12288 / 16);
+    ocp_write_word (tp, MCU_TYPE_PLA, PLA_TXFIFO_CTRL, 512 / 64);
+    ocp_write_word (tp, MCU_TYPE_PLA, PLA_TXFIFO_FULL, 2048 / 16);
+
+    if (tp->version == RTL_VER_10 || tp->version == RTL_VER_11) {
+        d = ocp_read_word (tp, MCU_TYPE_USB, USB_BMU_CONFIG);
+        d |= ACT_ODMA;
+        ocp_write_word (tp, MCU_TYPE_USB, USB_BMU_CONFIG, d);
+    }
+
+    d = ocp_read_word (tp, MCU_TYPE_PLA, PLA_RXFIFO_FULL);
+    d = (d & ~RXFIFO_FULL_MASK) | 0x08;
+    ocp_write_word (tp, MCU_TYPE_PLA, PLA_RXFIFO_FULL, d);
+
+    d = ocp_read_word (tp, MCU_TYPE_PLA, PLA_MAC_PWR_CTRL3);
+    d &= ~PLA_MCU_SPDWN_EN;
+    ocp_write_word (tp, MCU_TYPE_PLA, PLA_MAC_PWR_CTRL3, d);
+
+    d = ocp_read_word (tp, MCU_TYPE_USB, USB_SPEED_OPTION);
+    d &= ~(RG_PWRDN_EN | ALL_SPEED_OFF);
+    ocp_write_word (tp, MCU_TYPE_USB, USB_SPEED_OPTION, d);
+
+    ocp_write_dword (tp, MCU_TYPE_USB, USB_RX_BUF_TH, 0x00600400U);
+}
+
+static void
 r8152b_init (R8152Dev *tp)
 {
     uint32_t d;
@@ -1085,9 +1298,19 @@ rtl8153_enable (R8152Dev *tp)
     d &= ~EEEP_CR_EEEP_TX;
     ocp_write_word (tp, MCU_TYPE_PLA, PLA_EEEP_CR, d);
 
-    if (tp->version == RTL_VER_08 || tp->version == RTL_VER_09) {
-        ocp_write_word (tp, MCU_TYPE_USB, USB_RX_EARLY_TIMEOUT,
-                        RX_AUXILIARY_TIMER / 8);
+    if (tp->version >= RTL_VER_12 && tp->version <= RTL_VER_15) {
+        d = ocp_read_word (tp, MCU_TYPE_USB, USB_RX_AGGR_NUM);
+        d &= ~RX_AGGR_NUM_MASK;
+        ocp_write_word (tp, MCU_TYPE_USB, USB_RX_AGGR_NUM, d);
+    }
+
+    if (tp->version == RTL_VER_08 || tp->version == RTL_VER_09 ||
+        tp->version == RTL_VER_14) {
+        ocp_write_word (tp, MCU_TYPE_USB, USB_RX_EARLY_TIMEOUT, 128 / 8);
+        ocp_write_word (tp, MCU_TYPE_USB, USB_RX_EXTRA_AGGR_TMR, early_tmr);
+        ocp_write_word (tp, MCU_TYPE_USB, USB_RX_EARLY_SIZE, early_sz / 8);
+    } else if (tp->version >= RTL_VER_10 && tp->version <= RTL_VER_15) {
+        ocp_write_word (tp, MCU_TYPE_USB, USB_RX_EARLY_TIMEOUT, 640 / 8);
         ocp_write_word (tp, MCU_TYPE_USB, USB_RX_EXTRA_AGGR_TMR, early_tmr);
         ocp_write_word (tp, MCU_TYPE_USB, USB_RX_EARLY_SIZE, early_sz / 8);
     } else {
@@ -1095,12 +1318,21 @@ rtl8153_enable (R8152Dev *tp)
         ocp_write_word (tp, MCU_TYPE_USB, USB_RX_EARLY_SIZE, early_sz / 4);
     }
 
+    if (tp->version >= RTL_VER_09 && tp->version <= RTL_VER_15) {
+        d = ocp_read_word (tp, MCU_TYPE_USB, USB_FW_TASK);
+        d &= ~FC_PATCH_TASK;
+        ocp_write_word (tp, MCU_TYPE_USB, USB_FW_TASK, d);
+        usleep (1500);
+        d |= FC_PATCH_TASK;
+        ocp_write_word (tp, MCU_TYPE_USB, USB_FW_TASK, d);
+    }
+
     r8152b_reset_packet_filter (tp);
     d = ocp_read_byte (tp, MCU_TYPE_PLA, PLA_CR);
     d |= PLA_CR_RE | PLA_CR_TE;
     ocp_write_byte (tp, MCU_TYPE_PLA, PLA_CR, d);
 
-    if (tp->version == RTL_VER_08 || tp->version == RTL_VER_09) {
+    if (tp->version >= RTL_VER_08) {
         ocp_write_byte (tp, MCU_TYPE_USB, USB_UPT_RXDMA_OWN,
                         OWN_UPDATE | OWN_CLEAR);
     }
@@ -1161,7 +1393,12 @@ r8152_usb_init (int usb_fd, int ep_in, int ep_out, uint8_t mac_out[6],
     RLOGI ("r8152_usb_init: MAC=%02x:%02x:%02x:%02x:%02x:%02x", mac_out[0],
            mac_out[1], mac_out[2], mac_out[3], mac_out[4], mac_out[5]);
 
-    if (tp.version == RTL_VER_08 || tp.version == RTL_VER_09) {
+    if (tp.version >= RTL_VER_10 && tp.version <= RTL_VER_15 &&
+        tp.version != RTL_VER_14) {
+        r8156_init (&tp);
+        rtl8156_up (&tp);
+    } else if (tp.version == RTL_VER_08 || tp.version == RTL_VER_09 ||
+               tp.version == RTL_VER_14) {
         r8153b_init (&tp);
         r8153_first_init (&tp);
     } else if (tp.version >= RTL_VER_03 && tp.version <= RTL_VER_06) {
@@ -1217,12 +1454,18 @@ r8152_usb_disable (int usb_fd, uint8_t version)
     tp.usb_fd = usb_fd;
     tp.version = version;
 
+    if (version >= RTL_VER_10 && version <= RTL_VER_15 &&
+        version != RTL_VER_14) {
+        ocp_write_word (&tp, MCU_TYPE_PLA, PLA_RX_FIFO_FULL, 0);
+        ocp_write_word (&tp, MCU_TYPE_PLA, PLA_RX_FIFO_EMPTY, 0);
+    }
+
     uint32_t d = ocp_read_dword (&tp, MCU_TYPE_PLA, PLA_RCR);
     d &= ~RCR_ACPT_ALL;
     ocp_write_dword (&tp, MCU_TYPE_PLA, PLA_RCR, d);
     rxdy_gated_en (&tp, true);
     rtl8152_wait_fifo_empty (&tp);
     rtl8152_nic_reset (&tp);
-    if (version >= RTL_VER_03 && version <= RTL_VER_06)
+    if (version >= RTL_VER_03)
         rtl_reset_bmu (&tp);
 }

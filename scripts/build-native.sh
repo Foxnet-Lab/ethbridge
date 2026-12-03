@@ -30,6 +30,12 @@ fi
 if command -v readelf >/dev/null 2>&1; then
   echo "Checking ELF LOAD segment alignment (Android 16KB page compatibility)..."
   readelf -l "${BUILT_SO}" | grep -E "LOAD|Align" || true
+  BAD_ALIGN="$(readelf -l -W "${BUILT_SO}" | awk '$1 == "LOAD" && $NF != "0x4000" { print $0 }')"
+  if [[ -n "${BAD_ALIGN}" ]]; then
+    echo "Error: LOAD segment(s) not 0x4000 aligned:" >&2
+    echo "${BAD_ALIGN}" >&2
+    exit 1
+  fi
 fi
 
 mkdir -p "$(dirname "${OUT_SO}")"

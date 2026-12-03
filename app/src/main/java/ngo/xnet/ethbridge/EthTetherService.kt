@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -31,7 +32,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -84,9 +88,12 @@ class EthTetherService : Service() {
     private var activeDeviceName: String? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private var defaultNetCallback: ConnectivityManager.NetworkCallback? = null
     private var cellularMode = true
     @Volatile
     private var currentCellHandle = 0L
+    @Volatile
+    private var currentCellNetwork: Network? = null
 
     private val detachReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -132,12 +139,15 @@ class EthTetherService : Service() {
                 _state.value = _state.value.copy(upstreamModeCellular = cellularMode)
                 if (cellularMode) {
                     EthBridgeNative.nativeSetUpstreamNetwork(currentCellHandle)
+                    pushUpstreamDns(currentCellNetwork)
                     _state.value = _state.value.copy(
                         upstreamNetHandle = currentCellHandle,
                         upstreamStatus = if (currentCellHandle != 0L) "Cellular ($currentCellHandle)" else "Waiting for cellular"
                     )
                 } else {
                     EthBridgeNative.nativeSetUpstreamNetwork(0L)
+                    val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+                    pushUpstreamDns(cm.activeNetwork)
                     _state.value = _state.value.copy(
                         upstreamNetHandle = 0L,
                         upstreamStatus = "Auto (system default)"
@@ -187,7 +197,7 @@ class EthTetherService : Service() {
             cellLatch.await(1500, TimeUnit.MILLISECONDS)
         }
 
-        val claim = try {
+        var claim = try {
             CdcEcmUsbHelper.openAndClaim(usbManager, device) { msg -> appendLog(msg) }
         } catch (t: Throwable) {
             appendLog("USB claim failed: ${t.message}")
@@ -199,9 +209,12 @@ class EthTetherService : Service() {
         claimResult = claim
         activeDeviceName = device.deviceName
 
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        pushUpstreamDns(if (cellularMode) currentCellNetwork else cm.activeNetwork)
+
         val cfgFile = writeTunnelConfig()
         val initialHandle = if (cellularMode) currentCellHandle else 0L
-        val rc = EthBridgeNative.nativeStart(
+        var rc = EthBridgeNative.nativeStart(
             configPath = cfgFile.absolutePath,
             usbFd = claim.connection.fileDescriptor,
             epIn = claim.epInAddress,
@@ -211,6 +224,33 @@ class EthTetherService : Service() {
             gwMac = claim.macBytes,
             netHandle = initialHandle
         )
+
+        if (rc == -5 && claim.protoMode == EthBridgeNative.PROTO_R8152 &&
+            CdcEcmUsbHelper.findCdcEcmConfig(device) != null
+        ) {
+            appendLog("R8152 userspace init failed (rc=-5); falling back to CDC-ECM")
+            claim.releaseAndClose()
+            claimResult = null
+            claim = try {
+                CdcEcmUsbHelper.openAndClaim(usbManager, device, preferR8152 = false) { msg -> appendLog(msg) }
+            } catch (t: Throwable) {
+                appendLog("CDC-ECM fallback claim failed: ${t.message}")
+                releaseAll()
+                stopSelf()
+                return
+            }
+            claimResult = claim
+            rc = EthBridgeNative.nativeStart(
+                configPath = cfgFile.absolutePath,
+                usbFd = claim.connection.fileDescriptor,
+                epIn = claim.epInAddress,
+                epOut = claim.epOutAddress,
+                maxPacketSize = claim.maxPacketSize,
+                protoMode = claim.protoMode,
+                gwMac = claim.macBytes,
+                netHandle = initialHandle
+            )
+        }
 
         if (rc != 0) {
             appendLog("nativeStart failed with rc=$rc")
@@ -290,9 +330,11 @@ class EthTetherService : Service() {
             override fun onAvailable(network: Network) {
                 val h = network.networkHandle
                 currentCellHandle = h
+                currentCellNetwork = network
                 appendLog("Cellular network available: handle=$h")
                 if (cellularMode) {
                     EthBridgeNative.nativeSetUpstreamNetwork(h)
+                    pushUpstreamDns(network)
                     _state.value = _state.value.copy(
                         upstreamNetHandle = h,
                         upstreamStatus = "Cellular ($h)"
@@ -301,12 +343,20 @@ class EthTetherService : Service() {
                 latch.countDown()
             }
 
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                if (network.networkHandle == currentCellHandle && cellularMode) {
+                    pushUpstreamDns(network, linkProperties)
+                }
+            }
+
             override fun onLost(network: Network) {
                 if (network.networkHandle == currentCellHandle) {
                     currentCellHandle = 0L
+                    currentCellNetwork = null
                     appendLog("Cellular network lost")
                     if (cellularMode) {
                         EthBridgeNative.nativeSetUpstreamNetwork(0L)
+                        pushUpstreamDns(null)
                         _state.value = _state.value.copy(
                             upstreamNetHandle = 0L,
                             upstreamStatus = "Cellular lost"
@@ -316,8 +366,19 @@ class EthTetherService : Service() {
             }
         }
         netCallback = cb
+        val defCb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (!cellularMode) pushUpstreamDns(network)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                if (!cellularMode) pushUpstreamDns(network, linkProperties)
+            }
+        }
+        defaultNetCallback = defCb
         try {
             cm.requestNetwork(req, cb)
+            cm.registerDefaultNetworkCallback(defCb)
         } catch (t: Throwable) {
             appendLog("requestNetwork(CELLULAR) failed: ${t.message}")
             latch.countDown()
@@ -326,11 +387,43 @@ class EthTetherService : Service() {
     }
 
     private fun unregisterCellularCallback() {
-        val cb = netCallback ?: return
+        val cb = netCallback
         netCallback = null
+        val defCb = defaultNetCallback
+        defaultNetCallback = null
         currentCellHandle = 0L
+        currentCellNetwork = null
         val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
-        runCatching { cm.unregisterNetworkCallback(cb) }
+        cb?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+        defCb?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+    }
+
+    private fun pushUpstreamDns(network: Network?, preloadedLp: LinkProperties? = null) {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val lp = preloadedLp ?: network?.let { runCatching { cm.getLinkProperties(it) }.getOrNull() }
+        val dns4Out = ByteArrayOutputStream()
+        val dns6Out = ByteArrayOutputStream()
+        val v4Names = mutableListOf<String>()
+        val v6Names = mutableListOf<String>()
+
+        lp?.dnsServers?.forEach { addr ->
+            if (addr.isLoopbackAddress || addr.isAnyLocalAddress || addr.isLinkLocalAddress) {
+                return@forEach
+            }
+            when (addr) {
+                is Inet4Address -> if (v4Names.size < 2) {
+                    dns4Out.write(addr.address)
+                    addr.hostAddress?.let { v4Names.add(it) }
+                }
+                is Inet6Address -> if (v6Names.size < 2) {
+                    dns6Out.write(addr.address)
+                    addr.hostAddress?.let { v6Names.add(it) }
+                }
+            }
+        }
+
+        EthBridgeNative.nativeSetDnsServers(dns4Out.toByteArray(), dns6Out.toByteArray())
+        appendLog("Upstream DNS -> v4=${v4Names.ifEmpty { listOf("fallback") }} v6=${v6Names.ifEmpty { listOf("fallback") }}")
     }
 
     private fun writeTunnelConfig(): File {

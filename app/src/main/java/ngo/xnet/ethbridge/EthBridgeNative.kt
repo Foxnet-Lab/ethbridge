@@ -28,4 +28,6 @@ object EthBridgeNative {
     external fun nativeGetClientInfo(): String
 
     external fun nativeGetGatewayMac(): String
+
+    external fun nativeSetDnsServers(dns4Bytes: ByteArray, dns6Bytes: ByteArray)
 }

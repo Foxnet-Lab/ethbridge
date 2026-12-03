@@ -147,6 +147,16 @@ static pthread_mutex_t g_info_mutex = PTHREAD_MUTEX_INITIALIZER;
 static char g_client_info[128] = "Waiting for DHCP";
 static uint8_t g_gw_mac[6] = { 0x02, 0x58, 0x4e, 0x45, 0x54, 0x01 };
 
+static pthread_mutex_t g_dns_mutex = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t g_dns4_be[2] = { 0 };
+static size_t g_dns4_count = 0;
+static uint8_t g_dns6[2][16] = {
+    { 0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x11 },
+    { 0x20, 0x01, 0x48, 0x60, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0x88, 0x88 }
+};
+static size_t g_dns6_count = 2;
+static _Atomic uint32_t g_dns_gen = 0;
+
 static uint64_t
 now_ms (void)
 {
@@ -641,13 +651,25 @@ handle_dhcp (BridgeState *st, const uint8_t *eth_src, const uint8_t *bootp,
         rep[op++] = 4;
         memcpy (rep + op, &st->gw_ip_be, 4);
         op += 4;
-        uint32_t dns1 = htonl (0x01010101u);
-        uint32_t dns2 = htonl (0x08080808u);
+        uint32_t dns4[2];
+        size_t dns4_cnt = 0;
+        pthread_mutex_lock (&g_dns_mutex);
+        if (g_dns4_count == 0) {
+            dns4[0] = htonl (0x01010101u);
+            dns4[1] = htonl (0x08080808u);
+            dns4_cnt = 2;
+        } else {
+            dns4_cnt = g_dns4_count > 2 ? 2 : g_dns4_count;
+            memcpy (dns4, g_dns4_be, dns4_cnt * sizeof (uint32_t));
+        }
+        pthread_mutex_unlock (&g_dns_mutex);
+
         rep[op++] = 6;
-        rep[op++] = 8;
-        memcpy (rep + op, &dns1, 4);
-        memcpy (rep + op + 4, &dns2, 4);
-        op += 8;
+        rep[op++] = (uint8_t)(dns4_cnt * 4u);
+        for (size_t i = 0; i < dns4_cnt; i++) {
+            memcpy (rep + op, &dns4[i], 4);
+            op += 4;
+        }
     }
     rep[op++] = 255;
 
@@ -911,17 +933,21 @@ send_icmpv6_ra (BridgeState *st, const uint8_t *dst_mac,
     static const uint8_t all_nodes_ip6[16] = {
         0xFF, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1
     };
-    static const uint8_t dns1[16] = {
-        0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x11
-    };
-    static const uint8_t dns2[16] = {
-        0x20, 0x01, 0x48, 0x60, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0x88, 0x88
-    };
+
+    uint8_t dns6[2][16];
+    size_t dns6_cnt = 0;
+    pthread_mutex_lock (&g_dns_mutex);
+    dns6_cnt = g_dns6_count > 2 ? 2 : g_dns6_count;
+    if (dns6_cnt > 0)
+        memcpy (dns6, g_dns6, dns6_cnt * 16u);
+    pthread_mutex_unlock (&g_dns_mutex);
 
     const uint8_t *dmac = dst_mac ? dst_mac : all_nodes_mac;
     const uint8_t *dip6 = dst_ip6 ? dst_ip6 : all_nodes_ip6;
 
-    /* 14 Eth + 40 IPv6 + 104 RA (16 hdr + 8 SLLAO + 8 MTU + 32 PIO + 40 RDNSS) */
+    size_t rdnss_len = (dns6_cnt > 0) ? (8u + 16u * dns6_cnt) : 0u;
+    size_t ra_len = 16u + 8u + 8u + 32u + rdnss_len;
+    /* Max: 14 Eth + 40 IPv6 + 104 RA */
     uint8_t pkt[14 + 40 + 104];
     memset (pkt, 0, sizeof (pkt));
 
@@ -933,7 +959,7 @@ send_icmpv6_ra (BridgeState *st, const uint8_t *dst_mac,
     uint8_t *ip6 = pkt + 14;
     ip6[0] = 0x60;
     ip6[4] = 0x00;
-    ip6[5] = 104;
+    ip6[5] = (uint8_t)ra_len;
     ip6[6] = 58;
     ip6[7] = 255;
     memcpy (ip6 + 8, st->gw_ll, 16);
@@ -973,18 +999,21 @@ send_icmpv6_ra (BridgeState *st, const uint8_t *dst_mac,
     memcpy (opt + 16, st->gw_ula, 8);
     opt += 32;
 
-    /* Option 25: RDNSS (40 bytes) */
-    opt[0] = 25;
-    opt[1] = 5;
-    opt[4] = 0x00; opt[5] = 0x00; opt[6] = 0x0E; opt[7] = 0x10; /* 3600s */
-    memcpy (opt + 8, dns1, 16);
-    memcpy (opt + 24, dns2, 16);
+    if (dns6_cnt > 0) {
+        /* Option 25: RDNSS */
+        opt[0] = 25;
+        opt[1] = (uint8_t)(1u + 2u * dns6_cnt);
+        opt[4] = 0x00; opt[5] = 0x00; opt[6] = 0x0E; opt[7] = 0x10; /* 3600s */
+        for (size_t i = 0; i < dns6_cnt; i++) {
+            memcpy (opt + 8u + i * 16u, dns6[i], 16);
+        }
+    }
 
-    uint16_t cs = icmpv6_checksum (st->gw_ll, dip6, ra, 104);
+    uint16_t cs = icmpv6_checksum (st->gw_ll, dip6, ra, ra_len);
     ra[2] = (uint8_t)(cs >> 8);
     ra[3] = (uint8_t)(cs & 0xFF);
 
-    tx_submit (st, pkt, sizeof (pkt));
+    tx_submit (st, pkt, 14u + 40u + ra_len);
 }
 
 static void
@@ -1354,15 +1383,18 @@ bridge_thread_fn (void *arg)
     send_icmpv6_ra (st, NULL, NULL);
     st->last_ra_ms = now_ms ();
     st->ra_burst_count = 1;
+    uint32_t seen_dns_gen = atomic_load_explicit (&g_dns_gen, memory_order_acquire);
 
     while (!disconnected) {
         ensure_icmp_socket (st);
         ensure_icmp6_socket (st);
 
+        uint32_t cur_dns_gen = atomic_load_explicit (&g_dns_gen, memory_order_acquire);
         uint64_t now = now_ms ();
         uint64_t ra_wait = (st->ra_burst_count == 1) ? 500 :
                            (st->ra_burst_count == 2) ? 1500 : RA_INTERVAL_MS;
-        if (now - st->last_ra_ms >= ra_wait) {
+        if (cur_dns_gen != seen_dns_gen || now - st->last_ra_ms >= ra_wait) {
+            seen_dns_gen = cur_dns_gen;
             send_icmpv6_ra (st, NULL, NULL);
             st->last_ra_ms = now;
             if (st->ra_burst_count < 3)
@@ -1685,4 +1717,44 @@ eth_bridge_get_gw_mac (uint8_t mac_out[6])
     pthread_mutex_lock (&g_info_mutex);
     memcpy (mac_out, g_gw_mac, 6);
     pthread_mutex_unlock (&g_info_mutex);
+}
+
+void
+eth_bridge_set_dns (const uint32_t *dns4_be, size_t count4,
+                    const uint8_t (*dns6)[16], size_t count6)
+{
+    static const uint8_t def6[2][16] = {
+        { 0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x11 },
+        { 0x20, 0x01, 0x48, 0x60, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0x88, 0x88 }
+    };
+
+    pthread_mutex_lock (&g_dns_mutex);
+    if (dns4_be && count4 > 0) {
+        g_dns4_count = count4 > 2 ? 2 : count4;
+        memcpy (g_dns4_be, dns4_be, g_dns4_count * sizeof (uint32_t));
+    } else {
+        g_dns4_be[0] = htonl (0x01010101u);
+        g_dns4_be[1] = htonl (0x08080808u);
+        g_dns4_count = 2;
+    }
+
+    if (dns6 && count6 > 0) {
+        g_dns6_count = count6 > 2 ? 2 : count6;
+        memcpy (g_dns6, dns6, g_dns6_count * 16u);
+    } else {
+        memcpy (g_dns6, def6, sizeof (def6));
+        g_dns6_count = 2;
+    }
+
+    char v4_str[INET_ADDRSTRLEN] = "-";
+    char v6_str[INET6_ADDRSTRLEN] = "-";
+    if (g_dns4_count > 0)
+        inet_ntop (AF_INET, &g_dns4_be[0], v4_str, sizeof (v4_str));
+    if (g_dns6_count > 0)
+        inet_ntop (AF_INET6, g_dns6[0], v6_str, sizeof (v6_str));
+    BLOGI ("Upstream DNS updated: v4_cnt=%zu (%s) v6_cnt=%zu (%s)",
+           g_dns4_count, v4_str, g_dns6_count, v6_str);
+    pthread_mutex_unlock (&g_dns_mutex);
+
+    atomic_fetch_add_explicit (&g_dns_gen, 1u, memory_order_release);
 }
