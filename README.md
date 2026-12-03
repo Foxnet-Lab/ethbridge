@@ -1,0 +1,29 @@
+# EthBridge
+
+Rootless, `VpnService`-free Android userspace USB Ethernet tether (`ngo.xnet.ethbridge`).
+
+EthBridge claims a USB Ethernet adapter in Android USB Host Mode—driving Realtek RTL8152/8153 adapters directly on Config 1 via `USBDEVFS_CONTROL` / `USBDEVFS_SUBMITURB` (falling back to CDC-ECM when available)—and forwards dual-stack IPv4 and IPv6 traffic through an embedded `hev-socks5-tunnel` + lwIP userspace stack pinned to the cellular network (`android_setsocknetwork()`).
+
+## Features
+
+- **No root, no `VpnService`, no `TetheringManager`/DUN** — operates purely in app userspace over `UsbDeviceConnection` file descriptors.
+- **Native RTL8152/8153 Config 1 driver (`r8152-usb.c`)** — avoids Config 2 USB resets and `r8152-cfgselector` snap-back on Pixel devices.
+- **Dual-stack IPv4 + IPv6**:
+  - IPv4: `10.200.0.1/24` gateway, built-in ARP + DHCPv4 server (`10.200.0.2`–`10.200.0.250`), unprivileged `IPPROTO_ICMP` echo relay, and TCP/UDP forwarding.
+  - IPv6: EUI-64 link-local gateway + `fd00:c800::1/64` ULA, SLAAC Router Advertisements (prefix `fd00:c800::/64`, MTU `1428`, RDNSS `2606:4700:4700::1111` & `2001:4860:4860::8888`), NDP NS/NA, unprivileged `IPPROTO_ICMPV6` echo relay, and IPv6 TCP/UDP forwarding.
+
+## Repository Layout
+
+- `app/` — Android Kotlin application (`MainActivity`, `EthTetherService`, `CdcEcmUsbHelper`, `EthBridgeNative`, XML resources & adaptive icons).
+- `native/tunnel/` — Native C/NDK sources (`eth-bridge.c`, `r8152-usb.c`, `hev-jni.c`, `hev-socks5-session.c`, `hev-socks5-tunnel`, `lwip`, `hev-task-system`, `yaml`).
+- `scripts/build-native.sh` — Builds `libethbridge.so` (`arm64-v8a`), checks 16 KB ELF `LOAD` alignment, and copies it into `app/src/main/jniLibs/arm64-v8a/`.
+
+## Building from Source
+
+```bash
+# 1. Build native library (requires Android NDK)
+./scripts/build-native.sh
+
+# 2. Build debug APK (requires JDK 21 and Android SDK)
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 ANDROID_HOME=~/android-sdk ./gradlew assembleDebug --no-daemon
+```

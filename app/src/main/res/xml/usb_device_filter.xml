@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Realtek RTL8153 (0bda:8153) -->
+    <usb-device vendor-id="3034" product-id="33107" />
+    <!-- Microsoft Surface Ethernet Adapter RTL8153 (045e:07c6) -->
+    <usb-device vendor-id="1118" product-id="1990" />
+    <!-- Realtek RTL8152 (0bda:8152) -->
+    <usb-device vendor-id="3034" product-id="33106" />
+    <!-- Realtek RTL8156 (0bda:8156) -->
+    <usb-device vendor-id="3034" product-id="33110" />
+    <!-- ASIX AX88179 (0b95:1790) -->
+    <usb-device vendor-id="2965" product-id="6032" />
+    <!-- Generic USB CDC-ECM -->
+    <usb-device class="2" subclass="6" />
+</resources>

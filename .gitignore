@@ -1,0 +1,21 @@
+# Gradle / Android build outputs
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+
+# Native build outputs & prebuilt shared libraries
+*.so
+*.o
+*.a
+native/tunnel/obj/
+native/tunnel/libs/
+app/src/main/jniLibs/
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store

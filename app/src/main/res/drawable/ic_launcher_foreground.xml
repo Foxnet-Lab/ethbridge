@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Ethernet port body -->
+    <path
+        android:fillColor="#3B82F6"
+        android:pathData="M30,30h48a4,4 0 0,1 4,4v34a4,4 0 0,1 -4,4H64v8a2,2 0 0,1 -2,2H46a2,2 0 0,1 -2,-2v-8H30a4,4 0 0,1 -4,-4V34a4,4 0 0,1 4,-4z" />
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M34,37h40v28H60v7H48v-7H34z" />
+    <!-- Gold contact pins -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M39,37h4v12h-4zM47,37h4v12h-4zM55,37h4v12h-4zM63,37h4v12h-4z" />
+    <!-- Link bridge bar -->
+    <path
+        android:fillColor="#F1F5F9"
+        android:pathData="M42,57h24v3.5H42z" />
+</vector>

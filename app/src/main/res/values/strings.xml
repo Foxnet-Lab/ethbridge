@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">EthBridge</string>
+    <string name="subtitle">Userspace USB Ethernet Tether (IPv4 + IPv6)</string>
+    <string name="state_stopped">Stopped</string>
+    <string name="usb_none">No USB Ethernet adapter detected</string>
+    <string name="client_waiting">Waiting for DHCP / SLAAC</string>
+    <string name="stats_initial">RX: 0 pkts (0 B)  |  TX: 0 pkts (0 B)</string>
+    <string name="btn_start">Start Bridge</string>
+    <string name="btn_stop">Stop Bridge</string>
+    <string name="cellular_pin_label">Pin outbound traffic to Cellular (bypass Wi-Fi/DUN)</string>
+    <string name="log_header">Event Log</string>
+    <string name="notif_channel_name">EthBridge Service</string>
+</resources>
