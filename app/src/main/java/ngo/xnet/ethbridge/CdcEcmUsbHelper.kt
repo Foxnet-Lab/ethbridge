@@ -50,6 +50,24 @@ object CdcEcmUsbHelper {
     private const val TAG = "EthBridge"
     private val FALLBACK_MAC = byteArrayOf(0x02, 0x58, 0x4e, 0x45, 0x54, 0x01)
 
+    /** Human-readable USB bus label derived from the actual device descriptor.
+     *  bcdUSB (offset 2-3, little-endian) gives the USB spec revision; the
+     *  bulk endpoint's maxPacketSize is the authoritative negotiated-speed
+     *  signal (64 = Full Speed, 512 = High Speed, 1024 = SuperSpeed). */
+    fun usbBusLabel(rawDescriptors: ByteArray?, maxPacketSize: Int): String {
+        val bcdUsb = if (rawDescriptors != null && rawDescriptors.size >= 4) {
+            (rawDescriptors[2].toInt() and 0xFF) or
+                ((rawDescriptors[3].toInt() and 0xFF) shl 8)
+        } else 0
+        return when {
+            maxPacketSize >= 1024 -> "USB 3.x (5 Gbps)"
+            bcdUsb >= 0x0300 -> "USB 3.x (5 Gbps)"
+            maxPacketSize == 512 -> "USB 2.0 (480 Mbps)"
+            maxPacketSize == 64 -> "USB 1.1 (12 Mbps)"
+            else -> "USB (speed unknown)"
+        }
+    }
+
     private fun isRealtekVendorAdapter(device: UsbDevice): Boolean {
         return (device.vendorId == 0x0bda && device.productId in setOf(0x8152, 0x8153, 0x8156, 0x8050)) ||
             (device.vendorId == 0x045e && device.productId == 0x07c6)

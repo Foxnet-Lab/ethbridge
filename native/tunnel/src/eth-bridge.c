@@ -1237,6 +1237,59 @@ drain_icmp6_replies (BridgeState *st)
     }
 }
 
+/* Walk IPv6 extension headers (bounded) and return the TCP destination port,
+ * or -1 when the transport header isn't a directly-parseable TCP segment.
+ * Handles Hop-by-Hop (0), Routing (43), Fragment (44), Dest-Options (60) and
+ * AH (51) so the speedtest prefilter doesn't assume a bare 40-byte header. */
+static int
+ipv6_tcp_dport (const uint8_t *ip6, size_t plen, uint16_t *dport)
+{
+    uint8_t nh = ip6[6];
+    size_t off = 40; /* absolute offset into the IPv6 packet */
+    size_t end = 40 + plen; /* first byte past the packet's payload */
+    int i;
+
+    for (i = 0; i < 8; i++) {
+        if (nh == 6) { /* TCP */
+            if (end < off + 20)
+                return -1;
+            *dport = (uint16_t)((ip6[off + 2] << 8) | ip6[off + 3]);
+            return 0;
+        }
+        if (nh == 44) { /* fragment header: fixed 8 bytes */
+            if (end < off + 8)
+                return -1;
+            /* only the first fragment carries the transport header */
+            uint16_t frag_field =
+                (uint16_t)((ip6[off + 2] << 8) | ip6[off + 3]);
+            if ((frag_field & 0xFFF8u) != 0)
+                return -1;
+            nh = ip6[off];
+            off += 8;
+        } else if (nh == 0 || nh == 43 || nh == 60) {
+            /* HBH / Routing / Dest-Options: (HdrExtLen + 1) * 8 bytes */
+            if (end < off + 8)
+                return -1;
+            size_t hlen = ((size_t)(ip6[off + 1]) + 1) * 8;
+            if (end < off + hlen)
+                return -1;
+            nh = ip6[off];
+            off += hlen;
+        } else if (nh == 51) { /* AH: (Payload Len + 2) * 4 bytes */
+            if (end < off + 12)
+                return -1;
+            size_t hlen = ((size_t)(ip6[off + 1]) + 2) * 4;
+            if (end < off + hlen)
+                return -1;
+            nh = ip6[off];
+            off += hlen;
+        } else {
+            return -1;
+        }
+    }
+    return -1;
+}
+
 static void
 handle_rx_frame (BridgeState *st, const uint8_t *frame, size_t len)
 {
@@ -1270,9 +1323,11 @@ handle_rx_frame (BridgeState *st, const uint8_t *frame, size_t len)
 
         const uint8_t *dst6 = ip6 + 24;
         int is_speedtest6 = 0;
-        if (next_hdr == 6 && plen >= 20) {
-            uint16_t dport = (uint16_t)((ip6[42] << 8) | ip6[43]);
-            is_speedtest6 = eth_speedtest_is_target_v6 (dst6, dport);
+        if (next_hdr == 6 || next_hdr == 0 || next_hdr == 43 ||
+            next_hdr == 44 || next_hdr == 51 || next_hdr == 60) {
+            uint16_t dport = 0;
+            if (ipv6_tcp_dport (ip6, plen, &dport) == 0)
+                is_speedtest6 = eth_speedtest_is_target_v6 (dst6, dport);
         }
         if (dst6[0] == 0xFF ||
             (dst6[0] == 0xFE && (dst6[1] & 0xC0) == 0x80) ||

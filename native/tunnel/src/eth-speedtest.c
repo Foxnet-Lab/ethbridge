@@ -103,6 +103,9 @@ eth_speedtest_get_last (double *dl_mbps, double *ul_mbps)
 static void
 record_dl (uint64_t bytes, uint64_t elapsed_ns)
 {
+    /* Sub-64 KB or instant (elapsed==0) runs are treated as noise and do not
+     * update the benchmark readout (same for UL below). Short ?bytes= probes
+     * therefore show live Mbps but a stale "Bench" figure. */
     if (bytes < 65536ULL || elapsed_ns == 0)
         return;
     double sec = (double)elapsed_ns / 1e9;
@@ -118,6 +121,7 @@ record_dl (uint64_t bytes, uint64_t elapsed_ns)
 static void
 record_ul (uint64_t bytes, uint64_t elapsed_ns)
 {
+    /* See record_dl(): sub-64 KB measurements are not recorded. */
     if (bytes < 65536ULL || elapsed_ns == 0)
         return;
     double sec = (double)elapsed_ns / 1e9;
@@ -501,9 +505,9 @@ serve_http_stats (int fd)
     hev_socks5_tunnel_stats (&ttx_p, &ttx_b, &trx_p, &trx_b);
     eth_speedtest_get_last (&dl_mbps, &ul_mbps);
     int mps = eth_bridge_get_max_pkt_size ();
-    const char *bus = (mps >= 1024) ? "USB 3.0 (5 Gbps)"
+    const char *bus = (mps >= 1024) ? "USB 3.x (5 Gbps)"
                       : (mps == 512) ? "USB 2.0 (480 Mbps)"
-                                     : "USB 1.1";
+                                     : "USB 1.1 (12 Mbps)";
 
     char body[640];
     int blen = snprintf (
@@ -639,15 +643,25 @@ speedtest_worker (void *arg)
 int
 eth_speedtest_open_session (uint16_t dport_host)
 {
-    int cur = atomic_load_explicit (&g_active_workers, memory_order_acquire);
-    if (cur >= MAX_WORKERS) {
-        SLOGW ("Speedtest max workers (%d) reached", MAX_WORKERS);
-        return -1;
-    }
+    int cur;
+    int rc;
+
+    /* Atomic reservation: reject when already at the cap. */
+    cur = atomic_load_explicit (&g_active_workers, memory_order_relaxed);
+    do {
+        if (cur >= MAX_WORKERS) {
+            SLOGW ("Speedtest max workers (%d) reached", MAX_WORKERS);
+            return -1;
+        }
+    } while (!atomic_compare_exchange_weak_explicit (
+        &g_active_workers, &cur, cur + 1, memory_order_acq_rel,
+        memory_order_relaxed));
 
     int sp[2];
-    if (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp) < 0)
+    if (socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp) < 0) {
+        atomic_fetch_sub_explicit (&g_active_workers, 1, memory_order_release);
         return -1;
+    }
 
     int sz = 1024 * 1024;
     setsockopt (sp[0], SOL_SOCKET, SO_SNDBUF, &sz, sizeof (sz));
@@ -663,18 +677,17 @@ eth_speedtest_open_session (uint16_t dport_host)
     if (!wa) {
         close (sp[0]);
         close (sp[1]);
+        atomic_fetch_sub_explicit (&g_active_workers, 1, memory_order_release);
         return -1;
     }
     wa->fd = sp[1];
     wa->port = dport_host;
 
-    atomic_fetch_add_explicit (&g_active_workers, 1, memory_order_acq_rel);
-
     pthread_attr_t attr;
     pthread_attr_init (&attr);
     pthread_attr_setdetachstate (&attr, PTHREAD_CREATE_DETACHED);
     pthread_t th;
-    int rc = pthread_create (&th, &attr, speedtest_worker, wa);
+    rc = pthread_create (&th, &attr, speedtest_worker, wa);
     pthread_attr_destroy (&attr);
     if (rc != 0) {
         atomic_fetch_sub_explicit (&g_active_workers, 1, memory_order_release);

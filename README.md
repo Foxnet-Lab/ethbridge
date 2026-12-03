@@ -36,6 +36,10 @@ dd if=/dev/zero bs=1M count=50 status=none | nc -N 10.200.0.1 5203
 curl -s http://10.200.0.1:5201/stats
 ```
 
+Notes:
+- The server is **LAN-local only** (listens only on `10.200.0.1` / `fd00:c800::1`) and deliberately constrained: at most **8 concurrent sessions** and **30 s** per test, so a tethered client can't hold resources indefinitely. Raw-TCP downloads run for up to 30 s regardless of `?bytes=`; HTTP downloads honor `?bytes=` or `?sec=` (capped at 1 GB / 30 s).
+- Benchmark readouts (`/stats` `last_dl_mbps` / `last_ul_mbps` and the app's "Bench" line) are only updated for transfers of at least **64 KB**; short `?bytes=` probes count toward the live counters but not the recorded benchmark.
+
 ## Repository Layout
 
 - `app/` — Android Kotlin application (`MainActivity`, `EthTetherService`, `CdcEcmUsbHelper`, `EthBridgeNative`, XML resources & adaptive icons).

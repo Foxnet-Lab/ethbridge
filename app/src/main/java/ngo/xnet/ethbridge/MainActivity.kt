@@ -24,6 +24,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -147,9 +148,9 @@ class MainActivity : AppCompatActivity() {
                     "USB RX: ${st.usbRxPkts} pkts (${st.usbRxBytes} B)  |  TX: ${st.usbTxPkts} pkts (${st.usbTxBytes} B)\n" +
                     "TUN TX: ${st.tunTxPkts} pkts (${st.tunTxBytes} B)  |  RX: ${st.tunRxPkts} pkts (${st.tunRxBytes} B)"
                 speedView.text = buildString {
-                    append(String.format("Live: ↓ %.1f Mbps  ↑ %.1f Mbps", st.txMbps, st.rxMbps))
+                    append(String.format(Locale.US, "Live: ↓ %.1f Mbps  ↑ %.1f Mbps", st.txMbps, st.rxMbps))
                     if (st.lastDlMbps > 0.0 || st.lastUlMbps > 0.0) {
-                        append(String.format("  |  Bench: ↓ %.1f  ↑ %.1f Mbps", st.lastDlMbps, st.lastUlMbps))
+                        append(String.format(Locale.US, "  |  Bench: ↓ %.1f  ↑ %.1f Mbps", st.lastDlMbps, st.lastUlMbps))
                     }
                     if (st.running) {
                         append("\nSpeedtest: http://10.200.0.1:5201  |  raw :5202 / :5203")
